@@ -155,6 +155,11 @@ import { registerAdvanceToNextThread } from "../advanceToNextThread";
 import { registerSettleAndAdvance, registerSnoozeAndAdvance } from "../settleAndAdvance";
 import { resolveThreadActionProjectRef, startNewThreadFromContext } from "../lib/chatThreadActions";
 import { readNewThreadProjectRef } from "../lib/newThreadProject";
+import {
+  canAddFolderToProjectNow,
+  openAddTrackedFolderDialog,
+  projectSupportsAddFolder,
+} from "../state/addTrackedFolder";
 import { useClientSettings } from "../hooks/useSettings";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { useLocalStorage } from "../hooks/useLocalStorage";
@@ -1459,6 +1464,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     ) => {
       const api = readLocalApi();
       if (!api) return;
+      const addFolderMembers = group.memberProjects.filter(projectSupportsAddFolder);
       void (async () => {
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
@@ -1473,6 +1479,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   ]
                 : []),
               { id: "project-settings", label: gt`Project settings`, icon: "settings" },
+              ...(addFolderMembers.length > 0
+                ? [
+                    {
+                      id: "add-folder",
+                      label: gt`Add folder`,
+                      icon: "folder-plus",
+                      ...(!addFolderMembers.some(canAddFolderToProjectNow)
+                        ? { disabled: true }
+                        : {}),
+                    },
+                  ]
+                : []),
             ],
             position,
             source,
@@ -1493,6 +1511,25 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           case "project-settings":
             openProjectSettings(group);
             return;
+          case "add-folder": {
+            const [entry] = buildSidebarProjectPickerEntries({
+              groups: [group],
+              preferredProjectRef: resolveThreadActionProjectRef({
+                ...newThreadContext,
+                activeThread: newThreadContext.activeThread ?? undefined,
+              }),
+            });
+            const preferred =
+              entry?.targetProject && projectSupportsAddFolder(entry.targetProject)
+                ? entry.targetProject
+                : addFolderMembers[0];
+            if (!preferred) return;
+            openAddTrackedFolderDialog(
+              scopeProjectRef(preferred.environmentId, preferred.id),
+              addFolderMembers.map((member) => scopeProjectRef(member.environmentId, member.id)),
+            );
+            return;
+          }
         }
       })();
     },
@@ -3410,9 +3447,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               ref.environmentId === session.environmentId && ref.projectId === session.projectId,
           ),
         );
-        const workspacePath =
-          session.worktreePath ??
-          projectByKey.get(`${session.environmentId}:${session.projectId}`)?.workspaceRoot;
+        const draftProject = projectByKey.get(`${session.environmentId}:${session.projectId}`);
+        const addFolderMembers = (
+          projectGroup?.memberProjects ?? (draftProject ? [draftProject] : [])
+        ).filter(projectSupportsAddFolder);
+        const workspacePath = session.worktreePath ?? draftProject?.workspaceRoot;
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
             buildDraftActionMenuItems(
@@ -3420,6 +3459,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 hasPath: Boolean(workspacePath),
                 hasBranch: Boolean(session.branch),
                 hasProject: projectGroup != null,
+                canAddFolder: addFolderMembers.length > 0,
+                addFolderDisabled: !addFolderMembers.some(canAddFolderToProjectNow),
               },
               messages,
             ),
@@ -3435,6 +3476,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 environmentId: session.environmentId,
                 projectId: session.projectId,
               });
+            return;
+          case "add-folder":
+            openAddTrackedFolderDialog(
+              scopeProjectRef(session.environmentId, session.projectId),
+              addFolderMembers.map((member) => scopeProjectRef(member.environmentId, member.id)),
+            );
             return;
           case "copy-path":
             if (workspacePath) copyPathToClipboard(workspacePath, { path: workspacePath });

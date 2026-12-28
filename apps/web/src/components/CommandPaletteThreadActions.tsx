@@ -63,6 +63,7 @@ const ICONS: Record<string, LucideIcon> = {
 const SKIPPED: ReadonlySet<ThreadActionMenuId> = new Set([
   "rename",
   "project-settings",
+  "add-folder",
   "copy-thread",
 ]);
 
